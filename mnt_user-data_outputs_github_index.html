@@ -62,6 +62,13 @@ button.p{background:var(--ac);color:var(--act);border-color:var(--ac);font-weigh
 <div class="wrap">
   <h1 class="no-print">Gerador de orçamentos</h1>
 
+  <div class="card no-print" id="gcard">
+    <h2>Conta Google (Drive)</h2>
+    <div id="gcfg" hidden><div class="g"><label>Client ID do Google<input id="gcid" placeholder="xxxx.apps.googleusercontent.com"></label><label>Chave de API (para importar do Planilhas)<input id="gkey"></label><label>Número do projeto (App ID)<input id="gapp" inputmode="numeric"></label></div><div class="bar"><button id="gcsave">Salvar</button></div><p class="hint">Veja o README para criar esses dados no Google Cloud.</p></div>
+    <div class="bar" style="margin-top:0"><button class="p" id="gin">Entrar com Google</button><button id="gout" hidden>Sair</button></div>
+    <p class="hint" id="gst">Entre com sua conta Google para guardar empresa, logo, clientes, produtos e os PDFs dos orçamentos na pasta “Orçamentos” do seu Drive.</p>
+  </div>
+
   <div class="card no-print">
     <h2>Meus dados</h2>
     <div class="bar" style="margin-top:0"><button id="sv">Salvar meus dados em arquivo</button><button id="ld">Carregar meus dados</button><input type="file" id="ldf" accept=".json,application/json" hidden></div>
@@ -83,6 +90,7 @@ button.p{background:var(--ac);color:var(--act);border-color:var(--ac);font-weigh
   <div class="card no-print">
     <h2>Cliente e orçamento</h2>
     <label>Importar clientes de uma planilha (.xlsx ou .csv: nome, CNPJ/CPF, telefone, e-mail)<input type="file" id="planc" accept=".xlsx,.xls,.csv"></label>
+    <div class="bar" style="margin:6px 0 10px"><button id="gpc">Importar do Google Planilhas</button></div>
     <div id="clil" hidden><label>🔍 Pesquisar cliente<input id="qc" type="search" placeholder="Digite o nome…" autocomplete="off"></label><div id="resc"></div></div>
     <div style="height:10px"></div>
     <div class="g">
@@ -110,6 +118,7 @@ button.p{background:var(--ac);color:var(--act);border-color:var(--ac);font-weigh
     </details>
     <label>Importar planilha de produtos/serviços (.xlsx ou .csv: 1ª coluna descrição, 2ª preço)
       <input type="file" id="plan" accept=".xlsx,.xls,.csv"></label>
+    <div class="bar" style="margin:6px 0 10px"><button id="gpi">Importar do Google Planilhas</button></div>
     <div id="catl" hidden><label>🔍 Pesquisar produtos e serviços cadastrados<input id="q" type="search" placeholder="Digite para buscar…" autocomplete="off"></label><div id="res"></div></div>
     <div id="rows" style="margin-top:10px"></div>
     <div class="bar"><button id="add">+ Item em branco</button><button id="addcat">Salvar itens no cadastro</button></div>
@@ -147,8 +156,8 @@ const brl=n=>(+n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const S={emp:{},cli:{},o:{num:'001',data:new Date().toISOString().slice(0,10),val:'15',desc:'0',obs:''},items:[{d:'',q:1,p:0}],cat:[]};
 try{const x=JSON.parse(localStorage.getItem('orc_emp')||'null');if(x)S.emp=x}catch(e){}
-function save(){try{localStorage.setItem('orc_emp',JSON.stringify(S.emp))}catch(e){}}
-function persist(){try{localStorage.setItem('orc_cli',JSON.stringify(S.clis||[]));localStorage.setItem('orc_cat',JSON.stringify(S.cat||[]))}catch(e){}}
+function save(){try{localStorage.setItem('orc_emp',JSON.stringify(S.emp))}catch(e){}if(window.agendaNuvem)agendaNuvem()}
+function persist(){try{localStorage.setItem('orc_cli',JSON.stringify(S.clis||[]));localStorage.setItem('orc_cat',JSON.stringify(S.cat||[]))}catch(e){}if(window.agendaNuvem)agendaNuvem()}
 try{S.clis=JSON.parse(localStorage.getItem('orc_cli')||'[]');S.cat=JSON.parse(localStorage.getItem('orc_cat')||'[]')}catch(e){S.clis=[];S.cat=[]}
 let armC='',armK='';S.extras=[];
 function flash(b,m){const t=b.dataset.t||b.textContent;b.dataset.t=t;b.textContent=m;setTimeout(()=>{b.textContent=t},1500)}
@@ -362,7 +371,7 @@ $('#resc').onclick=e=>{
 let pdfCache={h:'',p:null};
 async function mkPdf(){
   const key=$('#doc').innerHTML+'|'+S.items.length;
-  if(pdfCache.h===key&&pdfCache.p)return pdfCache.p;
+  if(pdfCache.h===key&&pdfCache.p){if(window.pdfDrive)window.pdfDrive(pdfCache.p);return pdfCache.p}
   const pgs=paginas(),W=160,H=247;
   const host=document.createElement('div');
   host.style.cssText='position:fixed;left:-10000px;top:0;width:605px';
@@ -395,6 +404,7 @@ async function mkPdf(){
   }finally{document.body.removeChild(host)}
   const nome=('Orçamento '+S.o.num+(S.cli.nome?' - '+S.cli.nome:'')).replace(/[\\\/:*?"<>|]/g,'');
   pdfCache={h:key,p:{nome,blob:pdf.output('blob')}};
+  if(window.pdfDrive)window.pdfDrive(pdfCache.p);
   return pdfCache.p;
 }
 $('#pdf').onclick=async()=>{
@@ -421,6 +431,178 @@ $('#share').onclick=async()=>{
   }finally{btn.disabled=false;btn.textContent='Compartilhar PDF'}
 };
 
+/* ===== Google Drive: login e armazenamento ===== */
+const GOOGLE_CLIENT_ID='',GOOGLE_API_KEY='',GOOGLE_APP_ID='';
+const gcfgv=(k,c)=>{try{return c||localStorage.getItem(k)||''}catch(e){return c}};
+const gkey=()=>gcfgv('orc_gkey',GOOGLE_API_KEY),gapp=()=>gcfgv('orc_gapp',GOOGLE_APP_ID);
+const G={tok:'',exp:0,folder:'',email:'',on:false,mute:false,timer:null};
+const gid=()=>{try{return GOOGLE_CLIENT_ID||localStorage.getItem('orc_gcid')||''}catch(e){return GOOGLE_CLIENT_ID}};
+const gst=m=>{$('#gst').textContent=m};
+const gq=t=>String(t).replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+function carregaGIS(){
+  return new Promise((ok,err)=>{
+    if(window.google&&google.accounts&&google.accounts.oauth2)return ok();
+    const sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';
+    sc.onload=()=>ok();sc.onerror=()=>err(new Error('offline'));document.head.appendChild(sc);
+  });
+}
+function gtoken(force){
+  return new Promise((ok,err)=>{
+    if(!force&&G.tok&&Date.now()<G.exp-60000)return ok(G.tok);
+    carregaGIS().then(()=>{
+      const tc=google.accounts.oauth2.initTokenClient({
+        client_id:gid(),
+        scope:'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email',
+        callback:r=>{if(r.error)return err(new Error(r.error));G.tok=r.access_token;G.exp=Date.now()+(+r.expires_in||3600)*1000;ok(G.tok)},
+        error_callback:e=>err(new Error((e&&e.type)||'erro'))
+      });
+      tc.requestAccessToken({prompt:''});
+    }).catch(err);
+  });
+}
+async function gfetch(url,opt){
+  opt=opt||{};const t=await gtoken();
+  opt.headers=Object.assign({Authorization:'Bearer '+t},opt.headers||{});
+  const r=await fetch(url,opt);
+  if(!r.ok)throw new Error('Drive '+r.status);
+  return r;
+}
+async function pasta(){
+  if(G.folder)return G.folder;
+  const q=encodeURIComponent("name='Orçamentos' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+  const l=await (await gfetch('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id)&spaces=drive')).json();
+  if(l.files&&l.files.length)return G.folder=l.files[0].id;
+  const c=await (await gfetch('https://www.googleapis.com/drive/v3/files?fields=id',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Orçamentos',mimeType:'application/vnd.google-apps.folder'})})).json();
+  return G.folder=c.id;
+}
+async function achar(nome){
+  const fid=await pasta();
+  const q=encodeURIComponent("name='"+gq(nome)+"' and '"+fid+"' in parents and trashed=false");
+  const l=await (await gfetch('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id)&spaces=drive')).json();
+  return l.files&&l.files.length?l.files[0].id:'';
+}
+async function subir(nome,mime,blob){
+  const fid=await pasta(),id=await achar(nome),b='orc'+Date.now();
+  const meta=id?{name:nome}:{name:nome,parents:[fid]};
+  const body=new Blob(['--'+b+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(meta)+'\r\n--'+b+'\r\nContent-Type: '+mime+'\r\n\r\n',blob,'\r\n--'+b+'--']);
+  const url='https://www.googleapis.com/upload/drive/v3/files'+(id?'/'+id:'')+'?uploadType=multipart&fields=id';
+  await gfetch(url,{method:id?'PATCH':'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body});
+}
+async function nuvemSalvar(){
+  const blob=new Blob([JSON.stringify({v:1,emp:S.emp,clis:S.clis||[],cat:S.cat||[]})],{type:'application/json'});
+  await subir('dados-orcamentos.json','application/json',blob);
+}
+async function nuvemCarregar(){
+  const id=await achar('dados-orcamentos.json');
+  if(!id){await nuvemSalvar();return}
+  const d=await (await gfetch('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media')).json();
+  if(d.emp&&typeof d.emp==='object')S.emp=d.emp;
+  S.clis=Array.isArray(d.clis)?d.clis:[];
+  S.cat=Array.isArray(d.cat)?d.cat:[];
+  save();persist();fillInputs();
+  $('#lp').hidden=!S.emp.logo;
+  busca();buscaC();pv();
+}
+function agendaNuvem(){
+  if(!G.on||G.mute)return;
+  clearTimeout(G.timer);
+  G.timer=setTimeout(()=>{
+    gst('Salvando no Drive…');
+    nuvemSalvar().then(()=>gst('Dados salvos no Drive ✓ ('+G.email+')')).catch(()=>gst('Não foi possível salvar no Drive agora. Os dados continuam salvos neste aparelho.'));
+  },2000);
+}
+window.pdfDrive=p=>{
+  if(!G.on||p.up)return;
+  p.up=1;gst('Enviando o PDF ao Drive…');
+  subir(p.nome+'.pdf','application/pdf',p.blob)
+    .then(()=>gst('PDF salvo na pasta “Orçamentos” do seu Drive ✓'))
+    .catch(()=>{p.up=0;gst('Não foi possível enviar o PDF ao Drive (sem conexão?). Gere de novo quando estiver online.')});
+};
+function impItens(ab){
+  const wb=XLSX.read(ab,{type:'array'});
+  const data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1});
+  const l=data.filter(x=>x[0]&&x.length>1&&!isNaN(num(x[1]))&&num(x[1])>0).map(x=>({d:String(x[0]),p:num(x[1])}));
+  mergeCat(l);$('#q').value='';busca();return l.length;
+}
+function impClientes(ab){
+  const wb=XLSX.read(ab,{type:'array'});
+  const d=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false});
+  const hd=d[0]||[];
+  const has=/nome|cliente|cnpj|cpf|tel|fone|mail/i.test(hd.join(' '));
+  const col=(re,def)=>{const i=hd.findIndex(x=>re.test(String(x)));return has?i:def};
+  const ix={nome:col(/nome|cliente|raz/i,0),doc:col(/cnpj|cpf|doc/i,1),tel:col(/tel|fone|cel|whats/i,2),email:col(/mail/i,3)};
+  const g=(x,k)=>ix[k]>=0&&x[ix[k]]!=null?String(x[ix[k]]).trim():'';
+  const l=d.slice(has?1:0).map(x=>({nome:g(x,'nome'),doc:g(x,'doc'),tel:g(x,'tel'),email:g(x,'email')})).filter(c=>c.nome);
+  mergeCli(l);$('#qc').value='';buscaC();return l.length;
+}
+function carregaPicker(){
+  return new Promise((ok,err)=>{
+    const go=()=>gapi.load('picker',{callback:ok,onerror:()=>err(new Error('picker'))});
+    if(window.gapi)return go();
+    const sc=document.createElement('script');sc.src='https://apis.google.com/js/api.js';
+    sc.onload=go;sc.onerror=()=>err(new Error('offline'));document.head.appendChild(sc);
+  });
+}
+async function escolherPlanilha(){
+  const tok=await gtoken();
+  await carregaPicker();
+  return new Promise(ok=>{
+    const v=new google.picker.DocsView(google.picker.ViewId.DOCS)
+      .setMimeTypes('application/vnd.google-apps.spreadsheet,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv')
+      .setIncludeFolders(false);
+    new google.picker.PickerBuilder().addView(v).setOAuthToken(tok).setDeveloperKey(gkey()).setAppId(gapp()).setLocale('pt-BR')
+      .setCallback(d=>{
+        if(d.action===google.picker.Action.PICKED)ok(d.docs[0]);
+        else if(d.action===google.picker.Action.CANCEL)ok(null);
+      }).build().setVisible(true);
+  });
+}
+async function baixaPlanilha(doc){
+  const nat=doc.mimeType==='application/vnd.google-apps.spreadsheet';
+  const url='https://www.googleapis.com/drive/v3/files/'+doc.id+(nat?'/export?mimeType='+encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'):'?alt=media');
+  return (await gfetch(url)).arrayBuffer();
+}
+async function importaGoogle(tipo,btn){
+  if(!G.on){flash(btn,'Entre com o Google primeiro');return}
+  if(!gkey()||!gapp()){$('#gcfg').hidden=false;gst('Informe a chave de API e o número do projeto para importar do Planilhas (veja o README).');return}
+  try{
+    const doc=await escolherPlanilha();
+    if(!doc)return;
+    gst('Importando “'+doc.name+'”…');
+    const ab=await baixaPlanilha(doc);
+    const n=tipo==='itens'?impItens(ab):impClientes(ab);
+    gst(n+(tipo==='itens'?' itens':' clientes')+' importados de “'+doc.name+'”. Salvando na pasta do Drive…');
+  }catch(e){gst('Não foi possível importar a planilha. Verifique a conexão e as configurações do Google.')}
+}
+$('#gcsave').onclick=()=>{
+  const v=$('#gcid').value.trim(),k=$('#gkey').value.trim(),a=$('#gapp').value.trim();
+  try{localStorage.setItem('orc_gcid',v);localStorage.setItem('orc_gkey',k);localStorage.setItem('orc_gapp',a)}catch(e){}
+  $('#gcfg').hidden=!!v;
+  gst(v?'Dados salvos. Toque em “Entrar com Google”.':'Informe o Client ID do Google.');
+};
+$('#gin').onclick=async()=>{
+  if(!gid()){$('#gcfg').hidden=false;gst('Informe o Client ID do Google (veja o README).');return}
+  try{
+    gst('Conectando…');
+    await gtoken(true);
+    const u=await (await gfetch('https://www.googleapis.com/oauth2/v3/userinfo')).json();
+    G.email=u.email||'';G.on=true;
+    $('#gin').hidden=true;$('#gout').hidden=false;
+    G.mute=true;
+    try{await nuvemCarregar()}finally{G.mute=false}
+    gst('Conectado: '+G.email+'. Seus dados e os PDFs ficam na pasta “Orçamentos” do seu Drive.');
+  }catch(e){G.mute=false;G.on=false;gst('Não foi possível entrar. Verifique a internet e o Client ID.')}
+};
+$('#gout').onclick=()=>{
+  try{google.accounts.oauth2.revoke(G.tok,()=>{})}catch(e){}
+  G.tok='';G.on=false;G.folder='';
+  $('#gin').hidden=false;$('#gout').hidden=true;
+  gst('Você saiu da conta Google.');
+};
+$('#gcid').value=gid();$('#gkey').value=gkey();$('#gapp').value=gapp();
+$('#gcfg').hidden=!!gid();
+$('#gpi').onclick=e=>importaGoogle('itens',e.target);
+$('#gpc').onclick=e=>importaGoogle('clientes',e.target);
 fillInputs();rows();pv();busca();buscaC();exrows();
 </script>
 </body>

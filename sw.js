@@ -1,4 +1,4 @@
-const V = 'orcamentos-v9';
+const V = 'orcamentos-v11';
 const LOCAL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 const CDN = [
   'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
@@ -27,6 +27,8 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  const u = new URL(e.request.url);
+  if (u.origin !== location.origin && u.hostname !== 'cdnjs.cloudflare.com') return;
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true, ignoreVary: true }).then(hit => {
       if (hit) return hit;
